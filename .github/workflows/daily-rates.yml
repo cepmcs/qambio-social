@@ -1,0 +1,56 @@
+name: Publicar tasas diarias en Instagram
+
+on:
+  schedule:
+    # Lunes a viernes 08:00 hora Caracas (UTC-4) = 12:00 UTC
+    - cron: "0 12 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo generar imágenes sin publicar en Instagram"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Pillow
+        run: pip install -r requirements.txt
+
+      - name: Generar imágenes y caption del día
+        env:
+          QAMBIO_API_BASE: ${{ secrets.QAMBIO_API_BASE }}
+        run: python publish_daily.py --generate
+
+      - name: Subir JPGs generados para URL pública inmutable
+        id: commit_out
+        run: |
+          git config user.name "qambio-bot"
+          git config user.email "bot@qambio.app"
+          git add out/
+          if ! git diff --cached --quiet; then
+            git commit -m "Tasas del día $(date -u +%Y-%m-%d)"
+            git push
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar Feed e Historia en Instagram
+        if: ${{ inputs.dry_run != true }}
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: |
+          python publish_daily.py --publish \
+            --base-url "https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.commit_out.outputs.sha }}/out"
